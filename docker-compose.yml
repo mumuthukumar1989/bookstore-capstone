@@ -1,0 +1,36 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database for Bookstore E-Commerce Platform
+  postgres:
+    image: postgres:16-alpine
+    container_name: bookstore_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bookstore_admin
+      POSTGRES_PASSWORD: bookstore_secure_password_123
+      POSTGRES_DB: bookstore_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_bookstore_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bookstore_admin -d bookstore_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Adminer for web database inspection (http://localhost:8080)
+  adminer:
+    image: adminer:latest
+    container_name: bookstore_adminer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_bookstore_data:
+    driver: local

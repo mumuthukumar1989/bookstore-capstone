@@ -1,0 +1,284 @@
+// Prisma Schema for Bookstore E-Commerce Platform
+// Capstone Project - AI Specialist / Forward Deployed Practitioner
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User Roles
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+// Order Status
+enum OrderStatus {
+  PLACED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+// Payment Methods supported
+enum PaymentMethod {
+  CREDIT_CARD
+  DEBIT_CARD
+  UPI
+  NET_BANKING
+  CASH_ON_DELIVERY
+  GIFT_POINTS
+}
+
+// Payment Processing Status
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+// ==========================================
+// 1. Users & Authentication
+// ==========================================
+model User {
+  id            String    @id @default(uuid())
+  name          String
+  email         String    @unique
+  passwordHash  String
+  phone         String?
+  role          Role      @default(CUSTOMER)
+  giftPoints    Int       @default(200) // Initial welcome points for redemption
+  avatarUrl     String?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relationships
+  addresses             Address[]
+  orders                Order[]
+  cartItems             CartItem[]
+  reviews               Review[]
+  giftPointTransactions GiftPointTransaction[]
+
+  @@map("users")
+}
+
+// ==========================================
+// 2. Categories & Publishers (Brands)
+// ==========================================
+model Category {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  icon        String?  // Icon identifier or SVG name
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relationships
+  books       Book[]
+
+  @@map("categories")
+}
+
+model Publisher {
+  id          String   @id @default(uuid())
+  name        String   @unique // Brand / Publisher name (e.g., Penguin Random House, O'Reilly)
+  slug        String   @unique
+  description String?
+  logoUrl     String?
+  website     String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relationships
+  books       Book[]
+
+  @@map("publishers")
+}
+
+// ==========================================
+// 3. Books & Catalogue
+// ==========================================
+model Book {
+  id                   String     @id @default(uuid())
+  title                String
+  subtitle             String?
+  author               String
+  isbn                 String?    @unique
+  description          String     @db.Text
+  coverImage           String
+  price                Decimal    @db.Decimal(10, 2)
+  originalPrice        Decimal?   @db.Decimal(10, 2) // For displaying discount badge
+  rating               Decimal    @default(4.5) @db.Decimal(2, 1)
+  reviewCount          Int        @default(0)
+  stockQuantity        Int        @default(50)
+  pages                Int?
+  publishedYear        Int?
+  language             String     @default("English")
+  format               String     @default("Paperback") // Paperback, Hardcover, E-Book
+  deliveryDaysEstimate Int        @default(3) // Tagged with tentative delivery date (e.g., 2-4 days)
+  isFeatured           Boolean    @default(false)
+  isBestseller         Boolean    @default(false)
+  isTrending           Boolean    @default(false)
+  
+  categoryId           String
+  publisherId          String
+  createdAt            DateTime   @default(now())
+  updatedAt            DateTime   @updatedAt
+
+  // Relationships
+  category             Category   @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  publisher            Publisher  @relation(fields: [publisherId], references: [id], onDelete: Restrict)
+  cartItems            CartItem[]
+  orderItems           OrderItem[]
+  reviews              Review[]
+
+  @@map("books")
+}
+
+// ==========================================
+// 4. Customer Addresses
+// ==========================================
+model Address {
+  id          String   @id @default(uuid())
+  userId      String
+  fullName    String
+  phone       String
+  street      String
+  city        String
+  state       String
+  zipCode     String
+  country     String   @default("United States")
+  isDefault   Boolean  @default(false)
+  addressType String   @default("Home") // Home, Office, Other
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relationships
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders      Order[]
+
+  @@map("addresses")
+}
+
+// ==========================================
+// 5. Shopping Cart
+// ==========================================
+model CartItem {
+  id        String   @id @default(uuid())
+  userId    String
+  bookId    String
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, bookId])
+  @@map("cart_items")
+}
+
+// ==========================================
+// 6. Orders & Checkout
+// ==========================================
+model Order {
+  id                   String        @id @default(uuid())
+  orderNumber          String        @unique // e.g., "BK-2026-9874"
+  userId               String
+  addressId            String?
+  shippingAddressText  String        // Snapshot of delivery address
+  subtotal             Decimal       @db.Decimal(10, 2)
+  tax                  Decimal       @default(0.00) @db.Decimal(10, 2)
+  shippingFee          Decimal       @default(0.00) @db.Decimal(10, 2)
+  pointsRedeemed       Int           @default(0) // Points used during checkout
+  pointsDiscountAmount Decimal       @default(0.00) @db.Decimal(10, 2) // 1 point = $0.10 discount
+  totalAmount          Decimal       @db.Decimal(10, 2)
+  
+  paymentMethod        PaymentMethod @default(CREDIT_CARD)
+  paymentStatus        PaymentStatus @default(COMPLETED)
+  orderStatus          OrderStatus   @default(PLACED)
+  
+  orderDate            DateTime      @default(now())
+  estimatedDeliveryDate DateTime
+  actualDeliveryDate   DateTime?
+  
+  // 48-Hour Order Cancellation Rule
+  canCancelUntil       DateTime      // orderDate + 48 hours
+  isCancelled          Boolean       @default(false)
+  cancellationReason   String?
+  cancelledAt          DateTime?
+
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  // Relationships
+  user                 User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  address              Address?      @relation(fields: [addressId], references: [id], onDelete: SetNull)
+  items                OrderItem[]
+
+  @@map("orders")
+}
+
+model OrderItem {
+  id             String   @id @default(uuid())
+  orderId        String
+  bookId         String
+  bookTitle      String
+  bookAuthor     String
+  bookCoverImage String
+  unitPrice      Decimal  @db.Decimal(10, 2)
+  quantity       Int
+  totalPrice     Decimal  @db.Decimal(10, 2)
+
+  // Relationships
+  order          Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  book           Book     @relation(fields: [bookId], references: [id], onDelete: Restrict)
+
+  @@map("order_items")
+}
+
+// ==========================================
+// 7. Reviews & Ratings
+// ==========================================
+model Review {
+  id        String   @id @default(uuid())
+  userId    String
+  bookId    String
+  rating    Int      @default(5) // 1-5 stars
+  comment   String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relationships
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@map("reviews")
+}
+
+// ==========================================
+// 8. Gift Points Ledger
+// ==========================================
+model GiftPointTransaction {
+  id          String   @id @default(uuid())
+  userId      String
+  points      Int      // +Earned or -Redeemed
+  type        String   // "WELCOME_BONUS", "PURCHASE_REWARD", "ORDER_REDEMPTION", "ORDER_CANCELLED_REFUND"
+  orderId     String?
+  description String
+  createdAt   DateTime @default(now())
+
+  // Relationships
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("gift_point_transactions")
+}
